@@ -1,0 +1,18 @@
+# raw competition data and rebuild scratch space (large, not redistributable)
+data/raw/
+data/sift/
+data/fig/
+work/
+wildlife_v8_final/
+
+# python / jupyter
+__pycache__/
+*.pyc
+.ipynb_checkpoints/
+.venv/
+venv/
+.env
+
+# OS
+.DS_Store
+Thumbs.db

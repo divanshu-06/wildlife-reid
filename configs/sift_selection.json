@@ -1,0 +1,9 @@
+{
+  "mode": "full",
+  "ranker": "boost",
+  "novelty": "linear",
+  "temperature": 0.85,
+  "prior": "fixed",
+  "link_mix": 0.55,
+  "local_weight": 0.5
+}

@@ -1,0 +1,5 @@
+{
+  "kernel_fraction": 0.18,
+  "novelty_mode": "preserve",
+  "message_mode": "mean"
+}

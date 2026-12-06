@@ -1,0 +1,8 @@
+{
+  "branch": "graph",
+  "prior": 0.12,
+  "temperature": 0.85,
+  "novelty": "blend",
+  "fraction": 0.55,
+  "gating": "support"
+}

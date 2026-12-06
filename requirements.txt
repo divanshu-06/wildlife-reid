@@ -1,0 +1,9 @@
+# Versions used for the submitted run. The replay notebook was also verified with newer
+# NumPy/pandas, but the full rebuild should use these pins to reproduce the rankings.
+numpy==2.3.5
+pandas==2.2.3
+scipy==1.17.0
+scikit-learn==1.8.0
+jupyter
+matplotlib
+opencv-python  # only for scripts/make_readme_figures.py

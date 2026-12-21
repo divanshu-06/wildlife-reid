@@ -1,5 +1,10 @@
 # Wildlife Re-ID: open-set identification of hyenas and leopards
 
+![Python](https://img.shields.io/badge/Python-3.12-3776AB?logo=python&logoColor=white)
+![scikit-learn](https://img.shields.io/badge/scikit--learn-1.8-F7931E?logo=scikitlearn&logoColor=white)
+![Public MAP@5](https://img.shields.io/badge/public%20MAP%405-0.88734-257de0)
+![Team](https://img.shields.io/badge/team-3%20people-555)
+
 Given a photo of a spotted hyena or a leopard, return the five most likely individual animals from a catalogue of 550 known individuals, or say `new_individual` if the animal has never been seen before. This was a Kaggle competition for a university machine learning course: [ML Project 3 – Wildlife Re-Identification](https://www.kaggle.com/competitions/projectwild3). We worked as a team of three, "The Akatsuki".
 
 **Final result: 0.88734 public MAP@5** with model V8, on 2,791 test images ([leaderboard](https://www.kaggle.com/competitions/projectwild3/leaderboard)).
@@ -18,7 +23,7 @@ What makes it hard:
 
 - **It's open-set.** Some test animals aren't in the gallery at all, so the model has to choose between "a weak match to a known animal" and "a new animal".
 - **Gallery support is very uneven.** Leopard identities range from 1 to 391 reference photos, and 99 leopards have only a single photo. Well-photographed animals get many chances to produce a high similarity by chance.
-- **Inputs are features, not images.** The competition supplied 2,152-dimensional global descriptors and SIFT keypoints/descriptors (about 4.4M keypoints). The pipeline never sees raw pixels.
+- **Inputs are features, not images.** The competition supplied 2,152-dimensional global descriptors (MiewID embeddings from a pretrained wildlife re-identification network) and SIFT keypoints/descriptors (about 4.4M keypoints). The pipeline never sees raw pixels, and we didn't train or fine-tune any neural network.
 
 ![Catalogue support distribution](docs/figures/catalogue_support.png)
 
@@ -45,7 +50,16 @@ flowchart LR
 1. **Retrieval.** Normalised global descriptors are compared within the query's species. Photo-level scores are collapsed to animal level, so one animal can't fill several of the five slots.
 2. **Local verification.** SIFT descriptors are converted to RootSIFT. Candidate pairs are checked with mutual nearest neighbours, ratio tests at 0.65, 0.75, 0.85 and 0.90, and RANSAC similarity and affine fits. Inlier counts and spatial coverage help separate a real coat pattern from a repeated patch.
 3. **Match graph (V3).** A two-level vocabulary (128 × 64 words, with PCA to 48 dimensions) proposes extra reference photos directly from local markings. A gradient-boosted classifier, trained on about 1.28M labelled pair occurrences, scores whether two photos show the same animal. The graph combines gallery edges with evidence from other test queries that look alike. An identity ranker and a novelty model then turn this into an open-set ranking.
-4. **Reranking (V5).** V3's first guess and the position of `new_individual` are kept fixed. Lower ranks are reordered using votes from earlier models, reciprocal query neighbours (match score ≥ 0.95 in both directions) and a bounded "abundance" correction for gallery support.
+4. **Reranking (V5).** V3's first guess and the position of `new_individual` are kept fixed. Lower ranks are reordered by
+
+   ```
+   score = (V3 vote + 0.12·B + 1.4·P) × exp(0.35·A)
+   ```
+
+   where each ranking gives a named animal a positional vote (1.00, 0.60, 0.39, 0.27, 0.19 for ranks 1 to 5).
+   - **B** is a backup vote from V1, V2 and the consensus model, a kernel-metric model that scored 0.87923 on its own (weights 0.20, 0.20, 0.60).
+   - **P** is evidence from other test photos linked to this one with match score ≥ 0.95 in both directions.
+   - **A** is a bounded log ratio of how often other queries vote for an animal versus what its gallery support predicts. An animal that keeps reappearing across the unlabelled batch gains a little.
 5. **Landmark votes (V8, leopards only).** Each query keypoint votes for the animal whose reference descriptor beats the closest *rival animal*, with vote strength `1 − sqrt(d_best / d_rival)`. A 4×4 spatial grid caps evidence from repeated texture. An animal needs strong votes in at least two cells before it can be promoted.
 
 ### What the stages look like
@@ -69,10 +83,28 @@ Open-set validation needs examples of animals that are truly absent from the gal
 | V1 | Global retrieval + SIFT verification + novelty score | 0.84148 |
 | V2 | Gallery-support adjustment | 0.85292 |
 | V3 | Verified image matches and query-neighbour graph | 0.88331 |
+| Consensus | Kernel metric + peer messages, tried as a replacement for V3 | 0.87923 (not kept; reused as a vote in V5) |
 | V5 | Reranked named alternatives below the first guess | 0.88401 |
 | **V8** | **Promoted leopards with distinctive local evidence** | **0.88734** |
 
-The match graph (V2 → V3) brought the biggest jump, +0.030. Most of it came from identifying known animals better. V8 changed only 43 of 2,791 ranked lists, including 16 first guesses. On a final 692-query held-out check its gain was small, and the 95% interval (−0.0021 to +0.0021) includes zero. We restricted the rule to leopards because on historical splits it helped 16 leopard rankings and hurt 1, while for hyenas it helped 1 and hurt 4. The full write-up is in [`reports/Project_Report.pdf`](reports/Project_Report.pdf).
+The match graph (V2 → V3) brought the biggest jump, +0.030. Most of it came from identifying known animals better.
+
+V8 was tested against V5 on seven held-out validation galleries before submission. It helped on most, but on the final 692-query check the 95% interval (−0.0021 to +0.0021) includes zero:
+
+![V8 vs V5 on validation galleries](docs/figures/v8_paired_gains.png)
+
+We restricted the rule to leopards because on historical splits it helped 16 leopard rankings and hurt 1, while for hyenas it helped 1 and hurt 4. On the test set it changed only 43 of 2,791 ranked lists:
+
+![What V8 changed in the test rankings](docs/figures/v8_test_changes.png)
+
+The full write-up is in [`reports/Project_Report.pdf`](reports/Project_Report.pdf).
+
+## Takeaways
+
+- **Checking local geometry beat adding more global features.** The largest gain (+0.030) came from verifying photo pairs with RootSIFT and RANSAC and letting matching test photos support each other through a graph.
+- **Protecting confident answers limits both risk and reward.** V5 never touches the first guess, so it can't break a correct answer, but it also can't fix a wrong one.
+- **Some rules only work for one species.** Leopard rosettes give distinctive keypoints; hyena spots didn't, so the landmark rule is leopard-only. That choice was fixed before the final check.
+- **Small gains are hard to prove.** With 43 changed rankings out of 2,791, the V8 improvement is real on the leaderboard but its true size is uncertain.
 
 ## Repository layout
 
@@ -82,7 +114,8 @@ The match graph (V2 → V3) brought the biggest jump, +0.030. Most of it came fr
 │   └── 02_full_rebuild.ipynb     # retrains V3 → V5 → V8 from the raw competition features
 ├── scripts/
 │   ├── rebuild.py                # runs the src/ stages in order
-│   └── make_readme_figures.py    # draws the example figures from the training photos
+│   ├── make_readme_figures.py    # draws the example figures from the training photos
+│   └── make_result_figures.py    # draws the score and validation charts
 ├── src/                          # pipeline modules (~3.7k lines)
 ├── configs/                      # selected hyperparameters (JSON)
 ├── data/
@@ -137,6 +170,8 @@ Built by **The Akatsuki** as a 3-person team:
 - **Vishant Panad**: open-set ranking, evaluation and export. Combining identity and novelty scores, the unknown-label multiplier, graph-vs-direct comparisons, paired evaluation with animal-level uncertainty, and submission verification.
 
 The final V8 pipeline was a joint team effort.
+
+See also Parth's write-up of the same project, [ParthXplorer/wildlife-reid](https://github.com/ParthXplorer/wildlife-reid), organised by version. Its v1, v2 and v3 are V3, V5 and V8 here and in the report.
 
 ## Acknowledgements
 
